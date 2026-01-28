@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Draw MC & MR Curves - Interactive Quiz</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-blue-50 to-indigo-50 min-h-screen p-6">
+    <div id="app" class="bg-white rounded-lg shadow-lg p-6 max-w-6xl mx-auto">
+        <div class="mb-4">
+            <div class="flex justify-between mb-2">
+                <h2 id="title" class="text-2xl font-bold text-gray-800"></h2>
+                <div id="score" class="text-lg font-bold text-blue-600"></div>
+            </div>
+            <h3 id="stageTitle" class="text-lg font-semibold text-gray-700 mb-2"></h3>
+            <div id="descriptions" class="text-sm text-gray-600 space-y-1"></div>
+        </div>
+
+```
+    <div class="bg-gray-50 rounded-lg border-2 border-gray-200 cursor-crosshair" style="height: 500px;">
+        <svg id="chart" class="w-full h-full" viewBox="0 0 500 400"></svg>
+    </div>
+
+    <div id="explainSection" class="mt-4 space-y-2 hidden"></div>
+    <div id="feedback" class="mt-4 p-4 rounded-lg hidden"></div>
+
+    <div class="flex gap-3 mt-4 justify-center">
+        <button id="clearBtn" class="flex items-center gap-2 px-4 py-2 bg-gray-500 text-white rounded hover:bg-gray-600">
+            <span>↻</span> Clear
+        </button>
+        <button id="checkBtn" class="px-6 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 font-medium">
+            Check
+        </button>
+        <button id="nextBtn" class="hidden flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded hover:bg-blue-700">
+            Next <span>→</span>
+        </button>
+    </div>
+</div>
+
+<div id="finalScore" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-8">
+    <div class="bg-white rounded-lg shadow-xl p-8 max-w-2xl text-center">
+        <h2 class="text-3xl font-bold text-gray-800 mb-4">Quiz Complete!</h2>
+        <div id="finalScoreValue" class="text-6xl font-bold text-blue-600 mb-4"></div>
+        <p id="finalMessage" class="text-xl text-gray-700 mb-6"></p>
+        <button id="resetBtn" class="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700">
+            Try Again
+        </button>
+    </div>
+</div>
+
+<script>
+    const scenarios = [
+        {
+            type: 'price-taker',
+            business: 'Bakery',
+            mcDesc: 'Cost per cupcake: $2 → $3 → $5 → $8',
+            priceDesc: 'Market price: $5 per cupcake (fixed)',
+            fixedPrice: 5
+        },
+        {
+            type: 'price-maker',
+            business: 'Jewelry Shop',
+            mcDesc: 'Cost per piece: $3 → $5 → $8 → $12',
+            priceDesc: 'Prices to sell more: $15 → $10 → $6 → $3'
+        },
+        {
+            type: 'price-taker',
+            business: 'Wheat Farm',
+            mcDesc: 'Cost per bushel: $4 → $5 → $7 → $10',
+            priceDesc: 'Market price: $7 per bushel (fixed)',
+            fixedPrice: 7
+        }
+    ];
+
+    let currentScenario = 0;
+    let stage = 'drawMC';
+    let mcPoints = [];
+    let pricePoints = [];
+    let optimalPoint = null;
+    let selectedAnswer = null;
+    let score = 0;
+    const maxScore = scenarios.length * 4;
+
+    const chart = document.getElementById('chart');
+    const clearBtn = document.getElementById('clearBtn');
+    const checkBtn = document.getElementById('checkBtn');
+    const nextBtn = document.getElementById('nextBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const feedbackEl = document.getElementById('feedback');
+    const explainSection = document.getElementById('explainSection');
+    const finalScoreEl = document.getElementById('finalScore');
+
+    const dollarToY = (d) => 350 - (d * 15);
+    const yToDollar = (y) => (350 - y) / 15;
+
+    function updateUI() {
+        const scenario = scenarios[currentScenario];
+        document.getElementById('title').textContent = `${scenario.business} - Scenario ${currentScenario + 1}/${scenarios.length}`;
+        document.getElementById('score').textContent = `Score: ${score}/${maxScore}`;
+        
+        let stageText = '';
+        if (stage === 'drawMC') stageText = 'Step 1: Draw MC Curve (Rising)';
+        else if (stage === 'drawPriceMR') stageText = scenario.type === 'price-taker' ? 'Step 2: Draw Price Line (Horizontal)' : 'Step 2: Draw MR Curve (Downward)';
+        else if (stage === 'findOptimal') stageText = 'Step 3: Click the Intersection';
+        else if (stage === 'explain') stageText = 'Step 4: Why Is This Optimal?';
+        
+        document.getElementById('stageTitle').textContent = stageText;
+        document.getElementById('descriptions').innerHTML = `
+            <p><strong>MC:</strong> ${scenario.mcDesc}</p>
+            <p><strong>${scenario.type === 'price-taker' ? 'Price' : 'Revenue'}:</strong> ${scenario.priceDesc}</p>
+        `;
+
+        if (stage === 'explain') {
+            clearBtn.classList.add('hidden');
+            checkBtn.classList.add('hidden');
+            explainSection.classList.remove('hidden');
+            explainSection.innerHTML = `
+                <button onclick="handleExplain('correct')" class="w-full p-3 text-left rounded border-2 border-gray-300 hover:bg-blue-50">
+                    Cost per unit equals revenue per unit
+                </button>
+                <button onclick="handleExplain('wrong1')" class="w-full p-3 text-left rounded border-2 border-gray-300 hover:bg-blue-50">
+                    We ran out of materials
+                </button>
+                <button onclick="handleExplain('wrong2')" class="w-full p-3 text-left rounded border-2 border-gray-300 hover:bg-blue-50">
+                    The curves look nice
+                </button>
+            `;
+        } else {
+            clearBtn.classList.remove('hidden');
+            checkBtn.classList.remove('hidden');
+            explainSection.classList.add('hidden');
+        }
+
+        drawChart();
+    }
+
+    function drawChart() {
+        const scenario = scenarios[currentScenario];
+        chart.innerHTML = `
+            ${[0, 5, 10, 15, 20].map(d => `
+                <line x1="50" y1="${dollarToY(d)}" x2="450" y2="${dollarToY(d)}" stroke="#e5e7eb" stroke-width="1" />
+                <text x="40" y="${dollarToY(d) + 4}" text-anchor="end" class="text-xs fill-gray-500">$${d}</text>
+            `).join('')}
+            <line x1="50" y1="350" x2="450" y2="350" stroke="#374151" stroke-width="2" />
+            <line x1="50" y1="350" x2="50" y2="50" stroke="#374151" stroke-width="2" />
+            <text x="250" y="385" text-anchor="middle" class="text-sm fill-gray-700">Quantity</text>
+            <text x="20" y="200" text-anchor="middle" class="text-sm fill-gray-700" transform="rotate(-90, 20, 200)">$ per unit</text>
+            
+            ${mcPoints.length > 1 ? `<polyline points="${mcPoints.map(p => `${p.x},${p.y}`).join(' ')}" fill="none" stroke="#ef4444" stroke-width="3" />` : ''}
+            ${mcPoints.map((p, i) => `<circle cx="${p.x}" cy="${p.y}" r="4" fill="#ef4444" />`).join('')}
+            ${mcPoints.length > 0 && stage !== 'drawMC' ? '<text x="460" y="100" class="text-sm font-bold fill-red-600">MC</text>' : ''}
+            
+            ${pricePoints.length > 1 ? `<polyline points="${pricePoints.map(p => `${p.x},${p.y}`).join(' ')}" fill="none" stroke="${scenario.type === 'price-taker' ? '#2563eb' : '#8b5cf6'}" stroke-width="3" stroke-dasharray="${scenario.type === 'price-maker' ? '6,3' : '0'}" />` : ''}
+            ${pricePoints.map((p, i) => `<circle cx="${p.x}" cy="${p.y}" r="4" fill="${scenario.type === 'price-taker' ? '#2563eb' : '#8b5cf6'}" />`).join('')}
+            ${pricePoints.length > 0 && stage !== 'drawPriceMR' ? `<text x="460" y="200" class="text-sm font-bold ${scenario.type === 'price-taker' ? 'fill-blue-600' : 'fill-purple-600'}">${scenario.type === 'price-taker' ? 'P' : 'MR'}</text>` : ''}
+            
+            ${optimalPoint ? `
+                <circle cx="${optimalPoint.x}" cy="${optimalPoint.y}" r="6" fill="#10b981" stroke="white" stroke-width="2" />
+                <line x1="${optimalPoint.x}" y1="${optimalPoint.y}" x2="${optimalPoint.x}" y2="350" stroke="#10b981" stroke-width="1" stroke-dasharray="4" />
+            ` : ''}
+        `;
+    }
+
+    chart.addEventListener('click', (e) => {
+        if (stage === 'explain') return;
+
+        const rect = chart.getBoundingClientRect();
+        const x = ((e.clientX - rect.left) / rect.width) * 500;
+        const y = ((e.clientY - rect.top) / rect.height) * 400;
+        
+        const clickX = Math.max(50, Math.min(450, x));
+        const clickY = Math.max(50, Math.min(350, y));
+
+        if (stage === 'drawMC') {
+            mcPoints.push({ x: clickX, y: clickY });
+        } else if (stage === 'drawPriceMR') {
+            pricePoints.push({ x: clickX, y: clickY });
+        } else if (stage === 'findOptimal') {
+            optimalPoint = { x: clickX, y: clickY };
+        }
+        drawChart();
+    });
+
+    function showFeedback(correct, message, detail) {
+        feedbackEl.className = `mt-4 p-4 rounded-lg border-2 ${correct ? 'bg-green-50 border-green-500' : 'bg-red-50 border-red-500'}`;
+        feedbackEl.innerHTML = `
+            <div class="flex items-start gap-2">
+                <span class="text-lg">${correct ? '✓' : '✗'}</span>
+                <div>
+                    <p class="font-bold text-sm">${message}</p>
+                    ${detail ? `<p class="text-sm text-gray-700">${detail}</p>` : ''}
+                </div>
+            </div>
+        `;
+        feedbackEl.classList.remove('hidden');
+    }
+
+    function validateMC() {
+        if (mcPoints.length < 3) {
+            showFeedback(false, 'Draw at least 3 points to form the MC curve.', 'Click on the graph to add points.');
+            return;
+        }
+
+        const sorted = [...mcPoints].sort((a, b) => a.x - b.x);
+        let isRising = true;
+        for (let i = 1; i < sorted.length; i++) {
+            if (sorted[i].y >= sorted[i - 1].y) {
+                isRising = false;
+                break;
+            }
+        }
+
+        if (!isRising) {
+            showFeedback(false, 'MC curve must RISE from left to right!', 'As you produce more, costs increase.');
+            return;
+        }
+
+        const firstCost = yToDollar(sorted[0].y);
+        const lastCost = yToDollar(sorted[sorted.length - 1].y);
+
+        if (firstCost < 1 || lastCost < 6) {
+            showFeedback(false, 'Your costs are too low.', 'Costs should start around $2-4 and rise to $8-12.');
+            return;
+        }
+
+        score++;
+        showFeedback(true, 'Perfect! MC curve is rising correctly.', 'Now draw the price/revenue line.');
+        setTimeout(() => {
+            stage = 'drawPriceMR';
+            feedbackEl.classList.add('hidden');
+            updateUI();
+        }, 2000);
+    }
+
+    function validatePrice() {
+        const scenario = scenarios[currentScenario];
+        if (pricePoints.length < 2) {
+            showFeedback(false, 'Draw at least 2 points for the line.', '');
+            return;
+        }
+
+        const sorted = [...pricePoints].sort((a, b) => a.x - b.x);
+
+        if (scenario.type === 'price-taker') {
+            const yValues = sorted.map(p => p.y);
+            const avgY = yValues.reduce((a, b) => a + b, 0) / yValues.length;
+            const maxDiff = Math.max(...yValues) - Math.min(...yValues);
+            
+            if (maxDiff > 30) {
+                showFeedback(false, 'Price line must be HORIZONTAL!', '');
+                return;
+            }
+
+            const price = yToDollar(avgY);
+            if (Math.abs(price - scenario.fixedPrice) > 1.5) {
+                showFeedback(false, `Price should be at $${scenario.fixedPrice}!`, '');
+                return;
+            }
+
+            score++;
+            showFeedback(true, 'Excellent! Horizontal price line is correct.', '');
+        } else {
+            if (sorted[sorted.length - 1].y <= sorted[0].y) {
+                showFeedback(false, 'MR line must slope DOWNWARD!', '');
+                return;
+            }
+
+            const firstPrice = yToDollar(sorted[0].y);
+            const lastPrice = yToDollar(sorted[sorted.length - 1].y);
+
+            if (firstPrice < 8 || lastPrice > 5) {
+                showFeedback(false, 'Check your price range!', '');
+                return;
+            }
+
+            score++;
+            showFeedback(true, 'Great! Downward MR curve is correct.', '');
+        }
+
+        setTimeout(() => {
+            stage = 'findOptimal';
+            feedbackEl.classList.add('hidden');
+            updateUI();
+        }, 2000);
+    }
+
+    function validateOptimal() {
+        if (!optimalPoint) {
+            showFeedback(false, 'Click where the curves intersect!', '');
+            return;
+        }
+
+        const mcSorted = [...mcPoints].sort((a, b) => a.x - b.x);
+        const priceSorted = [...pricePoints].sort((a, b) => a.x - b.x);
+
+        let bestX = 250;
+        let minDiff = 999;
+
+        for (let x = 50; x <= 450; x += 5) {
+            const mcY = getYatX(mcSorted, x);
+            const priceY = scenarios[currentScenario].type === 'price-taker' 
+                ? priceSorted[0].y 
+                : getYatX(priceSorted, x);
+            
+            if (mcY !== null && priceY !== null) {
+                const diff = Math.abs(mcY - priceY);
+                if (diff < minDiff) {
+                    minDiff = diff;
+                    bestX = x;
+                }
+            }
+        }
+
+        const distance = Math.abs(optimalPoint.x - bestX);
+
+        if (distance > 60) {
+            showFeedback(false, 'Not at the intersection!', 'Look for where the curves cross.');
+            return;
+        }
+
+        score++;
+        showFeedback(true, 'Perfect! You found the intersection.', '');
+        setTimeout(() => {
+            stage = 'explain';
+            feedbackEl.classList.add('hidden');
+            updateUI();
+        }, 2000);
+    }
+
+    function getYatX(points, x) {
+        if (points.length === 0) return null;
+        const sorted = [...points].sort((a, b) => a.x - b.x);
+        
+        if (x <= sorted[0].x) return sorted[0].y;
+        if (x >= sorted[sorted.length - 1].x) return sorted[sorted.length - 1].y;
+        
+        for (let i = 0; i < sorted.length - 1; i++) {
+            if (x >= sorted[i].x && x <= sorted[i + 1].x) {
+                const ratio = (x - sorted[i].x) / (sorted[i + 1].x - sorted[i].x);
+                return sorted[i].y + ratio * (sorted[i + 1].y - sorted[i].y);
+            }
+        }
+        return null;
+    }
+
+    window.handleExplain = (answer) => {
+        if (selectedAnswer !== null) return;
+        selectedAnswer = answer;
+
+        const buttons = explainSection.querySelectorAll('button');
+        buttons.forEach(btn => btn.disabled = true);
+
+        if (answer === 'correct') {
+            score++;
+            showFeedback(true, 'Correct! Cost equals revenue at this point.', '');
+            buttons[0].className = 'w-full p-3 text-left rounded border-2 bg-green-100 border-green-500';
+        } else {
+            showFeedback(false, 'Wrong! The right answer is: cost equals revenue.', '');
+            if (answer === 'wrong1') buttons[1].className = 'w-full p-3 text-left rounded border-2 bg-red-100 border-red-500';
+            if (answer === 'wrong2') buttons[2].className = 'w-full p-3 text-left rounded border-2 bg-red-100 border-red-500';
+        }
+
+        if (currentScenario < scenarios.length - 1) {
+            nextBtn.classList.remove('hidden');
+        } else {
+            setTimeout(showFinalScore, 2000);
+        }
+    };
+
+    function showFinalScore() {
+        document.getElementById('finalScoreValue').textContent = `${score}/${maxScore}`;
+        document.getElementById('finalMessage').textContent = 
+            score === maxScore ? "Perfect score! You're a master!" :
+            score >= maxScore * 0.7 ? "Great job!" : "Keep practicing!";
+        finalScoreEl.classList.remove('hidden');
+    }
+
+    clearBtn.addEventListener('click', () => {
+        if (stage === 'drawMC') mcPoints = [];
+        else if (stage === 'drawPriceMR') pricePoints = [];
+        else if (stage === 'findOptimal') optimalPoint = null;
+        feedbackEl.classList.add('hidden');
+        drawChart();
+    });
+
+    checkBtn.addEventListener('click', () => {
+        if (stage === 'drawMC') validateMC();
+        else if (stage === 'drawPriceMR') validatePrice();
+        else if (stage === 'findOptimal') validateOptimal();
+    });
+
+    nextBtn.addEventListener('click', () => {
+        currentScenario++;
+        stage = 'drawMC';
+        mcPoints = [];
+        pricePoints = [];
+        optimalPoint = null;
+        selectedAnswer = null;
+        feedbackEl.classList.add('hidden');
+        nextBtn.classList.add('hidden');
+        updateUI();
+    });
+
+    resetBtn.addEventListener('click', () => {
+        currentScenario = 0;
+        stage = 'drawMC';
+        mcPoints = [];
+        pricePoints = [];
+        optimalPoint = null;
+        selectedAnswer = null;
+        score = 0;
+        finalScoreEl.classList.add('hidden');
+        feedbackEl.classList.add('hidden');
+        updateUI();
+    });
+
+    updateUI();
+</script>
+```
+
+</body>
+</html>
